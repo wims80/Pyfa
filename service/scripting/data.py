@@ -7,13 +7,22 @@ from service.scripting.models import (
 )
 from service.scripting.query import Field, Query, aggregate_value
 from service.scripting.experiments import (
-    CAPABILITIES, DATASET_LIMIT_MAX, EXPERIMENT_LIMIT_DEFAULT, EXPERIMENT_LIMIT_MAX,
+    CAPABILITIES as EXPERIMENT_CAPABILITIES, DATASET_LIMIT_MAX, EXPERIMENT_LIMIT_DEFAULT, EXPERIMENT_LIMIT_MAX,
     DatasetRowSpec, Experiment, ProductSweep, Sweep, execute_experiment,
+)
+from service.scripting.mutations import (
+    CAPABILITIES as MUTATION_CAPABILITIES, MUTATION_TRIALS_MAX, MUTATION_TRIALS_MIN,
+    MutationAnalysis, execute_mutation_analysis,
 )
 
 
+CAPABILITIES = EXPERIMENT_CAPABILITIES | MUTATION_CAPABILITIES
+
+
 ENTITY_INFOS = (
-    EntityInfo("item", "Catalog items", True, ("group", "category", "market_group", "meta_group", "variations", "effects", "requirements")),
+    EntityInfo("item", "Catalog items", True, ("group", "category", "market_group", "meta_group", "variations", "effects", "requirements", "mutaplasmids")),
+    EntityInfo("mutaplasmid", "Mutaplasmids", True, ("item", "result", "applicable_items", "attributes")),
+    EntityInfo("mutation_attribute", "Mutaplasmid attribute ranges", False),
     EntityInfo("category", "Item categories", True, ("groups", "items")),
     EntityInfo("group", "Item groups", True, ("category", "items")),
     EntityInfo("market_group", "Market groups", True, ("parent", "children", "items")),
@@ -55,10 +64,16 @@ CORE_FIELDS = (
     FieldInfo("item.meta_group", "Meta group", ("item", "entity"), "string"),
     FieldInfo("item.meta_group_id", "Meta group ID", ("item", "entity"), "integer"),
     FieldInfo("item.published", "Published", ("item",), "boolean"),
+    FieldInfo("item.is_module", "Is module", ("item",), "boolean"),
+    FieldInfo("item.mutaplasmid_count", "Applicable mutaplasmid count", ("item",), "integer"),
     FieldInfo("item.meta_level", "Meta level", ("item",), "number"),
     FieldInfo("item.variation_parent_id", "Variation parent type ID", ("item",), "integer"),
     FieldInfo("item.race_id", "Race ID", ("item",), "integer"),
     FieldInfo("item.faction_id", "Faction ID", ("item",), "integer"),
+    FieldInfo("mutaplasmid.result_type_id", "Result type ID", ("mutaplasmid",), "integer"),
+    FieldInfo("mutation.minimum_multiplier", "Minimum multiplier", ("mutation_attribute",), "number"),
+    FieldInfo("mutation.maximum_multiplier", "Maximum multiplier", ("mutation_attribute",), "number"),
+    FieldInfo("mutation.high_is_good", "Higher is good", ("mutation_attribute",), "boolean"),
     FieldInfo("taxonomy.published", "Published", ("category", "group"), "boolean"),
     FieldInfo("taxonomy.parent_id", "Parent ID", ("market_group",), "integer"),
     FieldInfo("fit.ship_type_id", "Ship type ID", ("fit",), "integer"),
@@ -326,6 +341,10 @@ class DataAPI:
         import eos.db
         return self._wrap(eos.db.getItem(type_id), "item")
 
+    def mutaplasmid(self, type_id):
+        import eos.db
+        return self._wrap(eos.db.getMutaplasmid(type_id), "mutaplasmid")
+
     def transient_api(self):
         return DataAPI(self._manager, self._script_id, self._script_version)
 
@@ -428,6 +447,46 @@ class DataAPI:
         return Experiment(self._script_id, self._script_version, id, fit_id, fit_name,
                           variants, columns, configure, collect, normalized_inputs, max_variants)
 
+    def mutation_analysis(self, id, baseline, candidates, mutaplasmids, attributes,
+                          mode="independent", min_trials=1_000_000,
+                          max_trials=MUTATION_TRIALS_MAX, relative_ci=0.005, seed=0):
+        if not isinstance(id, str) or not id:
+            raise ValueError("mutation analysis id must be a non-empty string")
+
+        def type_id(value, kind):
+            if isinstance(value, Reference):
+                if value._api is not self or value.kind != kind:
+                    raise TypeError("{} reference must come from this data API".format(kind))
+                value = value.id
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise TypeError("{} values must be type IDs or references".format(kind))
+            return value
+
+        baseline_id = type_id(baseline, "item")
+        candidate_ids = tuple(dict.fromkeys(type_id(value, "item") for value in candidates))
+        mutaplasmid_ids = tuple(dict.fromkeys(type_id(value, "mutaplasmid") for value in mutaplasmids))
+        attributes = tuple(dict.fromkeys(attributes))
+        if not candidate_ids or not mutaplasmid_ids or not attributes:
+            raise ValueError("candidates, mutaplasmids, and attributes must not be empty")
+        if not all(isinstance(value, str) and value for value in attributes):
+            raise TypeError("attributes must contain non-empty attribute names")
+        if mode not in ("independent", "joint"):
+            raise ValueError("mode must be independent or joint")
+        for value, name in ((min_trials, "min_trials"), (max_trials, "max_trials")):
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise TypeError("{} must be an integer".format(name))
+        if not MUTATION_TRIALS_MIN <= min_trials <= max_trials <= MUTATION_TRIALS_MAX:
+            raise ValueError("trials must satisfy {} <= min_trials <= max_trials <= {}".format(
+                MUTATION_TRIALS_MIN, MUTATION_TRIALS_MAX))
+        if not isinstance(relative_ci, (int, float)) or isinstance(relative_ci, bool) or not 0 < relative_ci <= 0.5:
+            raise ValueError("relative_ci must be greater than 0 and at most 0.5")
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            raise TypeError("seed must be an integer")
+        return MutationAnalysis(
+            self._script_id, self._script_version, id, baseline_id, candidate_ids,
+            mutaplasmid_ids, attributes, mode, min_trials, max_trials,
+            float(relative_ci), seed)
+
     @staticmethod
     def _input_value(value):
         if isinstance(value, (str, int, float, bool, type(None))):
@@ -498,8 +557,10 @@ class DataAPI:
     def execute(self, operation, progress=None, cancel=None):
         if isinstance(operation, Experiment):
             return execute_experiment(self, operation, progress=progress, cancel=cancel)
+        if isinstance(operation, MutationAnalysis):
+            return execute_mutation_analysis(self, operation, progress=progress, cancel=cancel)
         if not isinstance(operation, Query):
-            raise TypeError("execute() expects a query or experiment created by the data API")
+            raise TypeError("execute() expects a query, experiment, or mutation analysis created by the data API")
         query = operation
         try:
             source_kind = query.root_kind or query.kind
@@ -560,17 +621,20 @@ class DataAPI:
 
     def _source(self, kind):
         import eos.db
-        if kind in ("item", "category", "group", "market_group", "meta_group"):
+        if kind in ("item", "mutaplasmid", "category", "group", "market_group", "meta_group"):
             from eos.db import get_gamedata_session
-            from eos.gamedata import Category, Group, Item, MarketGroup, MetaGroup
+            from eos.gamedata import Category, DynamicItem, Group, Item, MarketGroup, MetaGroup
             model = {"item": Item, "category": Category, "group": Group,
-                     "market_group": MarketGroup, "meta_group": MetaGroup}[kind]
+                     "market_group": MarketGroup, "meta_group": MetaGroup,
+                     "mutaplasmid": DynamicItem}[kind]
             values = get_gamedata_session().query(model).all()
             try:
                 from service.market import Market
                 market = Market.getInstance()
                 if kind == "item":
                     values = [item for item in values if market.getPublicityByItem(item)]
+                elif kind == "mutaplasmid":
+                    values = [item for item in values if market.getPublicityByItem(item.item)]
                 elif kind == "group":
                     values = [group for group in values if market.getPublicityByGroup(group)]
                 elif kind == "category":
@@ -580,6 +644,8 @@ class DataAPI:
             except Exception:
                 if kind == "item":
                     values = [item for item in values if getattr(item, "published", False)]
+                elif kind == "mutaplasmid":
+                    values = [item for item in values if getattr(item.item, "published", False)]
             return values
         if kind == "fit":
             values = eos.db.getFitList()
@@ -915,6 +981,23 @@ class DataAPI:
             return getattr(getattr(item, "metaGroup", None), "ID", None), None
         if parameter_id == "item.published":
             return bool(getattr(item, "published", False)), None
+        if parameter_id == "item.is_module":
+            return getattr(getattr(item, "category", None), "ID", None) == 7, None
+        if parameter_id == "item.mutaplasmid_count":
+            return len(getattr(item, "mutaplasmids", ())), None
+        if parameter_id == "mutaplasmid.result_type_id":
+            if kind != "mutaplasmid":
+                raise LookupError("mutaplasmid fields are available on mutaplasmids")
+            return getattr(getattr(obj, "resultingItem", None), "ID", None), None
+        mutation_fields = {
+            "mutation.minimum_multiplier": "min",
+            "mutation.maximum_multiplier": "max",
+            "mutation.high_is_good": "highIsGood",
+        }
+        if parameter_id in mutation_fields:
+            if kind != "mutation_attribute":
+                raise LookupError("mutation fields are available on mutation attributes")
+            return getattr(obj, mutation_fields[parameter_id], None), None
         item_scalar_fields = {"item.meta_level": "metaLevel", "item.variation_parent_id": "variationParentTypeID",
                               "item.race_id": "raceID", "item.faction_id": "factionID"}
         if parameter_id in item_scalar_fields:
@@ -1072,6 +1155,16 @@ class DataAPI:
                 return tuple(self._wrap(value, "effect") for value in getattr(obj, "effects", {}).values())
             if collection_id == "requirements":
                 return tuple(self._wrap(value, "item") for value in getattr(obj, "requiredSkills", {}).keys())
+            if collection_id == "mutaplasmids":
+                return tuple(self._wrap(value, "mutaplasmid") for value in getattr(obj, "mutaplasmids", ()))
+        if kind == "mutaplasmid":
+            if collection_id in ("item", "result"):
+                value = getattr(obj, "item" if collection_id == "item" else "resultingItem", None)
+                return (self._wrap(value, "item"),) if value is not None else ()
+            if collection_id == "applicable_items":
+                return tuple(self._wrap(value, "item") for value in getattr(obj, "applicableItems", ()))
+            if collection_id == "attributes":
+                return tuple(self._wrap(value, "mutation_attribute") for value in getattr(obj, "attributes", ()))
         if kind == "category":
             values = getattr(obj, "groups" if collection_id == "groups" else "items", ())
             if collection_id == "items":

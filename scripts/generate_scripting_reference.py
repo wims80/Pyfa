@@ -21,7 +21,8 @@ from service.scripting.widgets import CHART_KINDS, WidgetFactories  # noqa: E402
 OUTPUT = ROOT / "docs" / "scripting" / "reference.md"
 UI_METHODS = (
     "column", "row", "group", "text", "stat", "compare", "table", "data_table", "tree",
-    "gauge", "progress", "axis", "chart", "select", "checkbox", "button", "separator",
+    "gauge", "progress", "axis", "chart", "select", "search_select", "multi_select",
+    "checkbox", "button", "separator",
 )
 
 
@@ -69,9 +70,9 @@ def render():
         "",
         "Relationship names are passed to `Reference.children(name)`. For query traversal,",
         "the target kind is normally the singular relationship name; exceptions are:",
-        "`variations` and `requirements` → `item`, `groups` → `group`, `items` → `item`,",
+        "`variations`, `requirements`, `result`, and `applicable_items` → `item`, `groups` → `group`, `items` → `item`,",
         "`children` and `parent` → `market_group`, `abilities` → `fighter_ability`,",
-        "`skills` → `skill`, and `fits` → `fit`.",
+        "`skills` → `skill`, `mutaplasmids` → `mutaplasmid`, `attributes` → `mutation_attribute`, and `fits` → `fit`.",
         "",
         "## Stable fields",
         "",

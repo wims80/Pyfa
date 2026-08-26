@@ -108,6 +108,15 @@ def run(pyfa):
                 (("compact", "Compact"), ("detailed", "Detailed")),
                 default="detailed",
             ),
+            pyfa.ui.search_select(
+                "example_item", "Searchable choice",
+                ((34, "Tritanium"), (35, "Pyerite"), (36, "Mexallon")), default=34,
+            ),
+            pyfa.ui.multi_select(
+                "example_columns", "Multiple choices",
+                (("dps", "DPS"), ("cpu", "CPU"), ("capacitor", "Capacitor")),
+                default=("dps", "capacitor"),
+            ),
             pyfa.ui.checkbox("show_note", "Show state explanation", default=True),
             pyfa.ui.row(
                 pyfa.ui.button("Count click", _count_click),
@@ -134,6 +143,7 @@ def run(pyfa):
                     columns=("name", "quantity"),
                     selection_key="selected_material",
                     open_details=True,
+                    column_visibility_key="gallery-materials",
                 ),
             ),
             pyfa.ui.group(

@@ -144,7 +144,7 @@ tree. `context` exposes:
   session-only primitive state.
 - `refresh()` to request a coalesced rerender.
 - `ensure_prices(references)` to request nonblocking market prices.
-- `execute(query_or_experiment)` to receive a `QueryResult`.
+- `execute(query_or_experiment_or_mutation_analysis)` to receive a `QueryResult`.
 
 Queries and experiments may initially return `status == "loading"`. Return a
 widget using that result; Pyfa rerenders the window as work completes. Never

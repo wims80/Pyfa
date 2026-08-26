@@ -1,5 +1,6 @@
 import json
 import os
+import pickle
 import sys
 import types
 
@@ -215,6 +216,63 @@ def test_widget_validation_and_comparisons():
     assert comparison("a", "b") == {"equal": False}
     assert comparison(True, False) == {"equal": False}
     assert comparison("1", 1) is None
+    assert ui.search_select("item", "Item", ((1, "One"),), default=1).kind == "search_select"
+    multi = ui.multi_select("items", "Items", ((1, "One"), (2, "Two")), default=(1, 2))
+    assert multi.kind == "multi_select"
+    assert multi.values[3] == (1, 2)
+    with pytest.raises(ValueError, match="unique"):
+        ui.multi_select("items", "Items", ((1, "One"), (1, "Again")))
+    table = ui.data_table(QueryResult("ready", columns=(
+        type("Column", (), {"id": "name"})(),)), column_visibility_key="results")
+    assert table.values[-1] == "results"
+    with pytest.raises(TypeError, match="column_visibility_key"):
+        ui.data_table(QueryResult("ready"), columns=("name",), column_visibility_key="")
+
+
+def test_table_column_preferences_are_namespaced_normalized_and_saved(tmp_path):
+    class SavedSettings(dict):
+        def __init__(self, values):
+            super().__init__(values)
+            self.save_count = 0
+
+        def save(self):
+            self.save_count += 1
+
+    settings = SavedSettings({"recent_ids": [], "table_columns": {}})
+    first = ScriptingService(str(tmp_path), settings)
+    first.set_hidden_table_columns("org.example.one", "results", ("price", "missing"))
+    first.set_hidden_table_columns("org.example.two", "results", ("name",))
+    assert settings.save_count == 2
+
+    restarted = ScriptingService(str(tmp_path), settings)
+    assert restarted.hidden_table_columns(
+        "org.example.one", "results", ("name", "price", "new")) == ("price",)
+    assert restarted.hidden_table_columns(
+        "org.example.two", "results", ("name", "price")) == ("name",)
+    assert restarted.hidden_table_columns(
+        "org.example.one", "other", ("name", "price")) == ()
+
+
+def test_table_column_preferences_survive_settings_file_reload(tmp_path):
+    from service.settings import Settings
+
+    location = tmp_path / "pyfaScriptingSettings"
+    settings = Settings(str(location), {"recent_ids": [], "table_columns": {}})
+    service = ScriptingService(str(tmp_path / "scripts"), settings)
+    service.set_hidden_table_columns("org.example.script", "results", ("price",))
+
+    with location.open("rb") as stream:
+        reloaded_values = pickle.load(stream)
+    restarted = ScriptingService(str(tmp_path / "scripts"), reloaded_values)
+    assert restarted.hidden_table_columns(
+        "org.example.script", "results", ("name", "price")) == ("price",)
+
+
+@pytest.mark.parametrize("value", (None, [], "invalid"))
+def test_malformed_table_column_settings_are_reset(tmp_path, value):
+    settings = {"recent_ids": [], "table_columns": value}
+    ScriptingService(str(tmp_path), settings)
+    assert settings["table_columns"] == {}
 
 
 def test_price_requests_are_nonblocking_and_deduplicated(tmp_path, monkeypatch):
@@ -301,6 +359,47 @@ def test_500mn_catalog_query_and_display_unit_conversion():
     item = api.item(12084)
     assert item.read("item.attribute.capacitorNeed").status == "unavailable"
     assert item.read("item.attribute.raw.capacitorNeed").status == "ready"
+
+
+def test_mutaplasmid_catalog_and_fit_independent_analysis():
+    api = DataAPI()
+    baseline = api.item(19335)  # Core X-Type 500MN Microwarpdrive
+    candidate = api.item(19329)  # Core A-Type
+    family = baseline.children("variations")
+    assert candidate.id in {item.id for item in family}
+    assert {"Gist C-Type 500MN Microwarpdrive", "Gist X-Type 500MN Microwarpdrive"}.issubset(
+        {item.name for item in family})
+
+    mutaplasmid = candidate.children("mutaplasmids")[0]
+    ranges = {item.name: item for item in mutaplasmid.children("attributes")}
+    assert "capacitorNeed" in ranges
+    assert ranges["capacitorNeed"].read("mutation.minimum_multiplier").value < 1
+    assert ranges["capacitorNeed"].read("mutation.high_is_good").value is False
+    assert mutaplasmid.children("item")[0].id == mutaplasmid.id
+    assert candidate.id in {item.id for item in mutaplasmid.children("applicable_items")}
+
+    independent = api.execute(api.mutation_analysis(
+        "independent", baseline, (candidate,), (mutaplasmid,),
+        ("capacitorNeed", "capacitorCapacityMultiplier"),
+        min_trials=1000, max_trials=1000, relative_ci=0.5,
+    ))
+    assert independent.status == "ready"
+    by_criterion = {row.value("criterion"): row for row in independent.rows}
+    assert 0 < by_criterion["capacitorNeed"].value("success_probability") < 1
+    # Capacity multiplier is a fixed base-module property. Core A's 0.97
+    # penalty cannot reach Core X's 1.0, regardless of the roll.
+    assert by_criterion["capacitorCapacityMultiplier"].value("success_probability") == 0
+    assert by_criterion["capacitorCapacityMultiplier"].value("average_rolls") is None
+
+    joint = api.execute(api.mutation_analysis(
+        "joint", baseline, (candidate,), (mutaplasmid,),
+        ("capacitorNeed", "capacitorCapacityMultiplier"),
+        mode="joint",
+        min_trials=1000, max_trials=1000, relative_ci=0.5,
+    ))
+    assert joint.status == "ready"
+    assert len(joint.rows) == 1
+    assert joint.rows[0].value("success_probability") == 0
 
 
 def test_dataset_widgets_validate_query_results():

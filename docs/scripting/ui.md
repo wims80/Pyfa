@@ -118,11 +118,19 @@ there are columns. It has no sorting, selection, or detail navigation.
 pyfa.ui.table(("Module", "Count"), (("Gyrostabilizer II", 3), ("Tracking Enhancer II", 1)))
 ```
 
-### `data_table(result, columns=None, selection_key=None, open_details=False)`
+### `data_table(result, columns=None, selection_key=None, open_details=False, column_visibility_key=None)`
 
 Displays a `QueryResult` or declared dataset. `columns` defaults to all result
 columns and otherwise contains column IDs in display order. Clicking a heading
 sorts the visible rows; clicking it again reverses the order.
+
+Right-click any visible heading to disable that column or open the persistent
+column manager. The manager can sort its checked list by column name or enabled
+state. At least one column must remain visible. Choices are stored per script
+and table across Pyfa restarts. Set `column_visibility_key` to a stable,
+non-empty string when a table should retain the same preferences as its schema
+evolves; otherwise Pyfa derives a key from the ordered column IDs. Wide tables
+scroll horizontally inside the table without widening the script window.
 
 If `selection_key` is set and a selected row has a reference, the reference ID
 is written to window state under that key. With `open_details=True`, activating an
@@ -136,6 +144,7 @@ pyfa.ui.data_table(
     columns=("identity.name", "price.market"),
     selection_key="selected_type_id",
     open_details=True,
+    column_visibility_key="market-items",
 )
 ```
 
@@ -166,7 +175,7 @@ return pyfa.ui.column(
 
 ## Controls and state
 
-Controls store primitive values in the current window's session-only state and
+Controls store primitive values or flat primitive tuples in the current window's session-only state and
 rerender that window. State is discarded when the window closes and is isolated by script run.
 
 ### `select(key, label, options, default=None)`
@@ -190,6 +199,21 @@ control = pyfa.ui.select(
 ### `checkbox(key, label, default=False)`
 
 Stores a boolean at `key` and rerenders after changes.
+
+### `search_select(key, label, options, default=None, placeholder="Search…")`
+
+Shows the current value and opens a resizable, display-level search dialog.
+`options` and `default` follow `select()`. Choosing a value stores it and
+rerenders. Use this for long catalogs whose choices should not be constrained
+by the size of their parent widget.
+
+### `multi_select(key, label, options, default=(), searchable=True)`
+
+Shows a filterable checklist with **Select visible** and **Clear visible**
+actions. State is an ordered tuple of selected option values. Checklist changes
+are stored immediately but do not rerender; this keeps filtering and bulk
+selection responsive. A following action button can call `context.refresh()`
+when downstream queries should use the new selection.
 
 ### `button(label, handler)`
 

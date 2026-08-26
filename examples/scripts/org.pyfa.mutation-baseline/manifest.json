@@ -1,0 +1,7 @@
+{
+  "id": "org.pyfa.mutation-baseline",
+  "name": "Abyssal Baseline Calculator",
+  "version": "1.0.0",
+  "description": "Compare the expected cost of mutating module variants to a chosen baseline.",
+  "author": "Pyfa example"
+}

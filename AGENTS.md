@@ -50,8 +50,12 @@ Top-level collection queries cover:
 - Built-in and saved damage patterns
 - Built-in and saved target profiles
 - Implant sets
+- Published mutaplasmids
 
 Relationship-only references include fitted ships, modules, charges, drones, fighters and abilities, cargo, implants, boosters, skills, modes, effects, and projected entities.
+Mutaplasmids expose their inventory item, resulting abyssal item type,
+applicable catalog items, and mutation-attribute ranges. Catalog items expose
+applicable mutaplasmids.
 
 References are immutable and expose `kind`, `id`, `name`, `read()`, `value()`, `parameters()`, and `children()`.
 
@@ -119,13 +123,29 @@ are declared, type checked, limited to 10,000, and are the only supported output
 for tables/charts. Generic work is bounded to two workers, cancellable, cached,
 dependency-aware, and publishes partial progress.
 
+`data.mutation_analysis()` is the separate fit-independent catalog operation
+for abyssal comparisons. It accepts a baseline module, candidates,
+mutaplasmids, raw attribute names, independent/joint mode, deterministic seed,
+adaptive trial bounds, and requested relative confidence precision. It returns
+success probability and Wilson 95% intervals, inverse expected-roll intervals,
+successful means, and trial counts. Item attributes which the selected
+mutaplasmid does not change remain fixed; this is how base properties such as
+an MWD's capacitor-capacity multiplier are included correctly.
+
 ## Declarative displays
 
 Existing layout, text, stat, comparison, basic table, select, checkbox, button, and separator widgets remain supported.
 
+Long option sets use `search_select()`, which opens a resizable search dialog,
+and `multi_select()`, which provides a filterable checklist and stores an
+ordered primitive tuple in window state.
+Multiple `multi_select()` widgets in a horizontal `row()` divide the available
+width evenly and must not force an outer horizontal scrollbar.
+
 Dataset-oriented additions include:
 
-- `pyfa.ui.data_table()` — sortable table, selection state, and optional item-detail navigation.
+- `pyfa.ui.data_table()` — sortable table, selection state, optional item-detail navigation,
+  persistent per-script column visibility, and table-local horizontal scrolling.
 - `pyfa.ui.tree()` — hierarchy display from dataset fields.
 - `pyfa.ui.gauge()` — bounded numeric display.
 - `pyfa.ui.axis()` — linear, log, or symlog axis specification.
@@ -155,6 +175,7 @@ Scripts are inert until the user selects Run. Refresh discovers literal metadata
 
 - `examples/scripts/org.pyfa.500mn-mwd/` — runs the `Machariel AC Muta` capacitor scenario for all 26 published 500MN Microwarpdrives and shows a horizontal duration chart plus sortable table.
 - `examples/scripts/org.pyfa.compare-fits/` — folder extension with a relative helper import and grouped fit-comparison views.
+- `examples/scripts/org.pyfa.mutation-baseline/` — generic catalog-only abyssal baseline, probability, and expected-cost calculator.
 - `examples/scripts/simple_comparison.py` — minimal loose-file extension.
 
 The 500MN catalog currently resolves 26 variants in the bundled game database. `500MN Microwarpdrive I` should derive `320 GJ / 10 s = 32 GJ/s`.

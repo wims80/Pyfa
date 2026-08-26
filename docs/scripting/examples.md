@@ -56,6 +56,23 @@ is cloned and never modified.
 This example is a useful template for any “replace one fitted entity with a
 catalog of alternatives and compare calculated attributes” question.
 
+## Abyssal baseline calculator
+
+`org.pyfa.mutation-baseline` is a catalog-only generic calculator. A searchable
+picker chooses any mutable baseline module; candidates are restricted to its
+exact variation family. Filterable checklists choose candidates,
+mutaplasmids, and both mutable and fixed item attributes. Independent mode
+tests each target separately, while joint mode requires one roll to meet every
+selected target.
+
+The result table reports success probability, 95% confidence intervals,
+expected rolls, market prices, and expected consumed-input cost versus buying
+the baseline. Its cost model consumes one candidate module and one
+mutaplasmid per attempt with no resale value for failures. No active or saved
+fit is read. Its three selection lists share one responsive row. Right-click a
+result-table heading to choose persistent visible columns; wide results scroll
+inside the table rather than widening the script window.
+
 ## Fit comparison
 
 `org.pyfa.compare-fits` demonstrates a folder extension with a relative helper

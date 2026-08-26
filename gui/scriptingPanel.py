@@ -1,5 +1,6 @@
-import traceback
 from collections import OrderedDict
+import hashlib
+import traceback
 
 import wx
 
@@ -20,8 +21,13 @@ class WindowState:
     def set(self, key, value):
         if not isinstance(key, str):
             raise TypeError("state keys must be strings")
-        if value is not None and not isinstance(value, (str, int, float, bool)):
-            raise TypeError("state values must be primitive")
+        if isinstance(value, list):
+            value = tuple(value)
+        if isinstance(value, tuple):
+            if any(item is not None and not isinstance(item, (str, int, float, bool)) for item in value):
+                raise TypeError("state sequence values must be primitive")
+        elif value is not None and not isinstance(value, (str, int, float, bool)):
+            raise TypeError("state values must be primitive or flat primitive tuples")
         self._values[key] = value
 
 
@@ -92,6 +98,27 @@ def _choice_popup_size(content_width, row_height, item_count, min_width, max_hei
     return width, height
 
 
+def _table_visibility_key(columns, explicit=None):
+    if explicit is not None:
+        return explicit
+    digest = hashlib.sha256(repr(tuple(columns)).encode("utf-8")).hexdigest()[:20]
+    return "columns-{}".format(digest)
+
+
+def _normalized_hidden_columns(columns, hidden):
+    hidden = set(hidden) if isinstance(hidden, (tuple, list, set, frozenset)) else set()
+    return tuple(column for column in columns if column in hidden)
+
+
+def _sorted_column_choices(entries, sort_field="name", descending=False):
+    if sort_field == "enabled":
+        by_name = sorted(entries, key=lambda entry: (entry[1].casefold(), entry[0]))
+        return tuple(sorted(by_name, key=lambda entry: bool(entry[2]),
+                            reverse=bool(descending)))
+    return tuple(sorted(entries, key=lambda entry: (entry[1].casefold(), entry[0]),
+                        reverse=bool(descending)))
+
+
 class _ScriptChoicePopup(wx.ComboPopup):
     """Top-level list popup used instead of GTK's parent-clipped wx.Choice."""
 
@@ -152,6 +179,143 @@ class _ScriptChoicePopup(wx.ComboPopup):
             combo.SetText(self.labels[self.selection])
         self.Dismiss()
         self.on_select(self.selection)
+
+
+class _SearchSelectDialog(wx.Dialog):
+    """Resizable, display-sized catalog selector with incremental filtering."""
+
+    def __init__(self, parent, title, options, current, placeholder):
+        super().__init__(parent, title=title, style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+                         size=(720, 560))
+        self.options = tuple(options)
+        self.visible = []
+        self.value = current
+        outer = wx.BoxSizer(wx.VERTICAL)
+        self.search = wx.SearchCtrl(self, style=wx.TE_PROCESS_ENTER)
+        self.search.SetDescriptiveText(str(placeholder))
+        self.list = wx.ListBox(self, style=wx.LB_SINGLE | wx.BORDER_SIMPLE)
+        buttons = self.CreateSeparatedButtonSizer(wx.OK | wx.CANCEL)
+        outer.Add(self.search, 0, wx.EXPAND | wx.ALL, 8)
+        outer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        if buttons is not None:
+            outer.Add(buttons, 0, wx.EXPAND | wx.ALL, 8)
+        self.SetSizer(outer)
+        self.search.Bind(wx.EVT_TEXT, self._filter)
+        self.search.Bind(wx.EVT_TEXT_ENTER, self._accept)
+        self.list.Bind(wx.EVT_LISTBOX_DCLICK, self._accept)
+        self.Bind(wx.EVT_BUTTON, self._accept, id=wx.ID_OK)
+        self._populate("")
+        self.CentreOnParent()
+
+    def _populate(self, text):
+        needle = text.casefold().strip()
+        self.visible = [option for option in self.options if needle in option[1].casefold()]
+        self.list.Set(self.visible and [option[1] for option in self.visible] or [])
+        selected = next((index for index, option in enumerate(self.visible)
+                         if option[0] == self.value), wx.NOT_FOUND)
+        if selected != wx.NOT_FOUND:
+            self.list.SetSelection(selected)
+            self.list.EnsureVisible(selected)
+        elif self.visible:
+            self.list.SetSelection(0)
+
+    def _filter(self, event):
+        self._populate(event.GetString())
+
+    def _accept(self, _event):
+        selected = self.list.GetSelection()
+        if selected != wx.NOT_FOUND:
+            self.value = self.visible[selected][0]
+            self.EndModal(wx.ID_OK)
+
+
+class _ColumnVisibilityDialog(wx.Dialog):
+    """Manage visible table columns without changing their table order."""
+
+    def __init__(self, parent, columns, visible):
+        super().__init__(parent, title="Visible columns",
+                         style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+                         size=(600, 520))
+        self.columns = tuple(columns)
+        self.enabled = set(visible)
+        self.sort_field = "name"
+        self.descending = False
+        self.rows = ()
+        self._updating = False
+
+        outer = wx.BoxSizer(wx.VERTICAL)
+        explanation = wx.StaticText(
+            self, label="Check the columns to display. Click a heading to sort the list.")
+        self.list = wx.ListCtrl(
+            self, style=wx.LC_REPORT | wx.LC_SINGLE_SEL | wx.BORDER_SIMPLE)
+        self.list.EnableCheckBoxes(True)
+        self.list.InsertColumn(0, "Column name")
+        self.list.InsertColumn(1, "Enabled")
+
+        buttons = wx.StdDialogButtonSizer()
+        self.apply_button = wx.Button(self, wx.ID_OK, "Apply")
+        cancel = wx.Button(self, wx.ID_CANCEL)
+        buttons.AddButton(self.apply_button)
+        buttons.AddButton(cancel)
+        buttons.Realize()
+
+        outer.Add(explanation, 0, wx.EXPAND | wx.ALL, 8)
+        outer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        outer.Add(buttons, 0, wx.EXPAND | wx.ALL, 8)
+        self.SetSizer(outer)
+
+        self.list.Bind(wx.EVT_LIST_COL_CLICK, self._sort)
+        self.list.Bind(wx.EVT_LIST_ITEM_CHECKED, self._checked)
+        self.list.Bind(wx.EVT_LIST_ITEM_UNCHECKED, self._checked)
+        self._populate()
+        self.CentreOnParent()
+
+    @property
+    def visible_columns(self):
+        return tuple(column_id for column_id, _label in self.columns
+                     if column_id in self.enabled)
+
+    def _populate(self):
+        entries = tuple((column_id, label, column_id in self.enabled)
+                        for column_id, label in self.columns)
+        self.rows = _sorted_column_choices(entries, self.sort_field, self.descending)
+        self._updating = True
+        try:
+            self.list.DeleteAllItems()
+            for index, (column_id, label, enabled) in enumerate(self.rows):
+                self.list.InsertItem(index, label)
+                self.list.SetItem(index, 1, "Enabled" if enabled else "Disabled")
+                self.list.SetItemData(index, index)
+                self.list.CheckItem(index, enabled)
+            self.list.SetColumnWidth(0, wx.LIST_AUTOSIZE_USEHEADER)
+            self.list.SetColumnWidth(1, wx.LIST_AUTOSIZE_USEHEADER)
+        finally:
+            self._updating = False
+        self.apply_button.Enable(bool(self.enabled))
+
+    def _sort(self, event):
+        requested = "name" if event.GetColumn() == 0 else "enabled"
+        if requested == self.sort_field:
+            self.descending = not self.descending
+        else:
+            self.sort_field = requested
+            self.descending = False
+        self._populate()
+
+    def _checked(self, event):
+        if self._updating or not 0 <= event.GetIndex() < len(self.rows):
+            return
+        column_id = self.rows[event.GetIndex()][0]
+        if self.list.IsItemChecked(event.GetIndex()):
+            self.enabled.add(column_id)
+        else:
+            self.enabled.discard(column_id)
+        if self.sort_field == "enabled":
+            self._populate()
+        else:
+            self.list.SetItem(event.GetIndex(), 1,
+                              "Enabled" if column_id in self.enabled else "Disabled")
+            self.apply_button.Enable(bool(self.enabled))
 
 
 class ScriptPanel(wx.ScrolledWindow):
@@ -332,6 +496,93 @@ class ScriptPanel(wx.ScrolledWindow):
                 control.SetText(labels[selection])
             row.Add(control, 1)
             sizer.Add(row, 0, wx.EXPAND | wx.ALL, 3)
+        elif widget.kind == "search_select":
+            key, label, options, default, placeholder = widget.values
+            values = dict(options)
+            current = self.context.state.get(key, default)
+            row = wx.BoxSizer(wx.HORIZONTAL)
+            row.Add(wx.StaticText(parent, wx.ID_ANY, label), 0,
+                    wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+            display = wx.TextCtrl(parent, value=values.get(current, "No selection"),
+                                  style=wx.TE_READONLY)
+            choose = wx.Button(parent, label="Choose…")
+
+            def pick(_event, state_key=key, selected=current):
+                dialog = _SearchSelectDialog(self, label, options, selected, placeholder)
+                try:
+                    if dialog.ShowModal() == wx.ID_OK:
+                        self.context.state.set(state_key, dialog.value)
+                        self.request_refresh()
+                finally:
+                    dialog.Destroy()
+
+            choose.Bind(wx.EVT_BUTTON, pick)
+            row.Add(display, 1, wx.RIGHT, 4)
+            row.Add(choose, 0)
+            sizer.Add(row, 0, wx.EXPAND | wx.ALL, 3)
+        elif widget.kind == "multi_select":
+            key, label, options, default, searchable = widget.values
+            option_by_value = dict(options)
+            current = tuple(value for value in self.context.state.get(key, default)
+                            if value in option_by_value)
+            selected = set(current)
+            box = wx.StaticBoxSizer(wx.VERTICAL, parent, label)
+            search = wx.SearchCtrl(parent) if searchable else None
+            if search is not None:
+                search.SetDescriptiveText("Filter choices…")
+                search.SetMinSize((0, -1))
+                box.Add(search, 0, wx.EXPAND | wx.ALL, 4)
+            choices = wx.CheckListBox(parent, style=wx.LB_EXTENDED | wx.BORDER_SIMPLE)
+            choices.SetMinSize((0, 180))
+            visible = []
+
+            def populate(needle=""):
+                needle = needle.casefold().strip()
+                visible[:] = [option for option in options if needle in option[1].casefold()]
+                choices.Set([option[1] for option in visible])
+                for index, option in enumerate(visible):
+                    choices.Check(index, option[0] in selected)
+
+            def store():
+                ordered = tuple(value for value, _name in options if value in selected)
+                self.context.state.set(key, ordered)
+
+            def toggled(event):
+                value = visible[event.GetInt()][0]
+                if choices.IsChecked(event.GetInt()):
+                    selected.add(value)
+                else:
+                    selected.discard(value)
+                store()
+
+            def filter_choices(event):
+                populate(event.GetString())
+
+            def set_all(_event, enabled):
+                for value, _name in visible:
+                    if enabled:
+                        selected.add(value)
+                    else:
+                        selected.discard(value)
+                store()
+                populate(search.GetValue() if search is not None else "")
+
+            choices.Bind(wx.EVT_CHECKLISTBOX, toggled)
+            if search is not None:
+                search.Bind(wx.EVT_TEXT, filter_choices)
+            actions = wx.BoxSizer(wx.VERTICAL)
+            select_all = wx.Button(parent, label="Select visible")
+            clear = wx.Button(parent, label="Clear visible")
+            select_all.Bind(wx.EVT_BUTTON, lambda event: set_all(event, True))
+            clear.Bind(wx.EVT_BUTTON, lambda event: set_all(event, False))
+            actions.Add(select_all, 0, wx.EXPAND | wx.BOTTOM, 3)
+            actions.Add(clear, 0, wx.EXPAND)
+            populate()
+            box.Add(choices, 1, wx.EXPAND | wx.ALL, 4)
+            box.Add(actions, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
+            horizontal = (isinstance(sizer, wx.BoxSizer) and
+                          sizer.GetOrientation() == wx.HORIZONTAL)
+            sizer.Add(box, 1 if horizontal else 0, wx.EXPAND | wx.ALL, 3)
         elif widget.kind == "checkbox":
             key, label, default = widget.values
             control = wx.CheckBox(parent, label=label)
@@ -370,21 +621,27 @@ class ScriptPanel(wx.ScrolledWindow):
         return False
 
     def _render_data_table(self, widget, sizer, parent):
-        result, columns, selection_key, open_details = widget.values
+        result, columns, selection_key, open_details, visibility_key = widget.values
         if self._result_message(result, parent, sizer):
             return
         info = {column.id: column for column in result.columns}
-        control = wx.ListCtrl(parent, style=wx.LC_REPORT | wx.LC_SINGLE_SEL | wx.BORDER_SIMPLE)
-        for index, column_id in enumerate(columns):
-            column = info.get(column_id)
-            control.InsertColumn(index, column.label if column else column_id)
+        table_key = _table_visibility_key(columns, visibility_key)
+        script_id = self.session.candidate.id
+        hidden = set(_normalized_hidden_columns(
+            columns, self.service.hidden_table_columns(script_id, table_key, columns)))
+        visible_columns = [column for column in columns if column not in hidden]
+        if not visible_columns:
+            visible_columns[:] = columns[:1]
+            hidden = set(columns[1:])
+        control = wx.ListCtrl(
+            parent, style=wx.LC_REPORT | wx.LC_SINGLE_SEL | wx.BORDER_SIMPLE | wx.HSCROLL)
 
         rows = list(result.rows)
 
         def populate():
             control.DeleteAllItems()
             for row_index, row in enumerate(rows):
-                for column_index, column_id in enumerate(columns):
+                for column_index, column_id in enumerate(visible_columns):
                     column = info.get(column_id)
                     text = _display(row.read(column_id), column.unit if column else None)
                     if column_index == 0:
@@ -392,14 +649,37 @@ class ScriptPanel(wx.ScrolledWindow):
                     else:
                         control.SetItem(row_index, column_index, text)
                 control.SetItemData(row_index, row_index)
-            for column_index in range(len(columns)):
-                control.SetColumnWidth(column_index, wx.LIST_AUTOSIZE_USEHEADER)
-        populate()
+            for column_index, column_id in enumerate(visible_columns):
+                column = info.get(column_id)
+                label = column.label if column else column_id
+                control.SetColumnWidth(column_index, wx.LIST_AUTOSIZE)
+                content_width = control.GetColumnWidth(column_index)
+                header_width = control.GetTextExtent(label).width + 28
+                control.SetColumnWidth(column_index, max(header_width, min(content_width, 360)))
+
+        def rebuild_columns():
+            while control.GetColumnCount():
+                control.DeleteColumn(0)
+            for index, column_id in enumerate(visible_columns):
+                column = info.get(column_id)
+                control.InsertColumn(index, column.label if column else column_id)
+            populate()
+
+        def persist_hidden():
+            normalized = tuple(column for column in columns if column not in visible_columns)
+            try:
+                self.service.set_hidden_table_columns(script_id, table_key, normalized)
+            except Exception as ex:
+                wx.MessageBox(
+                    "The column selection was applied, but could not be saved for the next restart:\n{}".format(ex),
+                    "Unable to Save Table Columns", wx.OK | wx.ICON_WARNING, self)
 
         sort_state = {"column": None, "descending": False}
 
         def sort(event):
-            column_id = columns[event.GetColumn()]
+            if not 0 <= event.GetColumn() < len(visible_columns):
+                return
+            column_id = visible_columns[event.GetColumn()]
             descending = sort_state["column"] == column_id and not sort_state["descending"]
             sort_state.update(column=column_id, descending=descending)
             rows.sort(key=lambda row: (row.value(column_id) is None,
@@ -415,11 +695,51 @@ class ScriptPanel(wx.ScrolledWindow):
             if open_details:
                 self._open_reference(rows[event.GetIndex()].reference)
 
+        def disable_column(column_id):
+            if len(visible_columns) <= 1 or column_id not in visible_columns:
+                return
+            visible_columns.remove(column_id)
+            persist_hidden()
+            rebuild_columns()
+
+        def manage_columns():
+            labels = tuple((column_id, info[column_id].label if column_id in info else column_id)
+                           for column_id in columns)
+            dialog = _ColumnVisibilityDialog(control, labels, visible_columns)
+            try:
+                if dialog.ShowModal() != wx.ID_OK:
+                    return
+                visible_columns[:] = dialog.visible_columns
+                persist_hidden()
+                rebuild_columns()
+            finally:
+                dialog.Destroy()
+
+        def header_menu(event):
+            index = event.GetColumn()
+            if not 0 <= index < len(visible_columns):
+                return
+            column_id = visible_columns[index]
+            column = info.get(column_id)
+            label = column.label if column else column_id
+            menu = wx.Menu()
+            disable_item = menu.Append(wx.ID_ANY, 'Disable "{}"'.format(label))
+            enable_item = menu.Append(wx.ID_ANY, "Enable columns…")
+            disable_item.Enable(len(visible_columns) > 1)
+            menu.Bind(wx.EVT_MENU, lambda _event: disable_column(column_id), disable_item)
+            menu.Bind(wx.EVT_MENU, lambda _event: manage_columns(), enable_item)
+            try:
+                control.PopupMenu(menu)
+            finally:
+                menu.Destroy()
+
         control.Bind(wx.EVT_LIST_COL_CLICK, sort)
+        control.Bind(wx.EVT_LIST_COL_RIGHT_CLICK, header_menu)
         control.Bind(wx.EVT_LIST_ITEM_SELECTED, selected)
         control.Bind(wx.EVT_LIST_ITEM_ACTIVATED, activated)
         height = min(420, max(100, 28 + len(rows) * 23))
-        control.SetMinSize((-1, height))
+        control.SetMinSize((0, height))
+        rebuild_columns()
         sizer.Add(control, 1, wx.EXPAND | wx.ALL, 3)
         if result.truncated:
             sizer.Add(wx.StaticText(parent, wx.ID_ANY, "Showing {} of {} rows.".format(len(rows), result.total_count)),

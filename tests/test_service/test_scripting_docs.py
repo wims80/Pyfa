@@ -6,7 +6,10 @@ import types
 import pytest
 
 from gui.scriptingDocumentation import DOCUMENT_PATHS, read_scripting_document
-from gui.scriptingPanel import ScriptPanel, _choice_popup_size, _expand_visible_tree, _reference_target
+from gui.scriptingPanel import (
+    ScriptPanel, _choice_popup_size, _expand_visible_tree, _normalized_hidden_columns,
+    _reference_target, _sorted_column_choices, _table_visibility_key,
+)
 from scripts.generate_scripting_reference import OUTPUT, UI_METHODS, render
 from service.scripting.data import DataAPI
 from service.scripting.models import AxisSpec
@@ -93,6 +96,19 @@ def test_reference_details_use_the_originating_data_facade():
 def test_choice_popup_is_sized_by_content_and_display_not_parent():
     assert _choice_popup_size(420, 28, 8, 200, 600, 1000) == (448, 230)
     assert _choice_popup_size(1200, 28, 40, 200, 500, 900) == (900, 500)
+
+
+def test_table_visibility_keys_hidden_normalization_and_column_manager_sorting():
+    columns = ("name", "price", "enabled")
+    assert _table_visibility_key(columns) == _table_visibility_key(columns)
+    assert _table_visibility_key(columns, "explicit") == "explicit"
+    assert _normalized_hidden_columns(columns, ("missing", "price")) == ("price",)
+
+    entries = (("z", "Zulu", True), ("a", "alpha", True), ("b", "Beta", False))
+    assert tuple(item[0] for item in _sorted_column_choices(entries)) == ("a", "b", "z")
+    assert tuple(item[0] for item in _sorted_column_choices(entries, "name", True)) == ("z", "b", "a")
+    assert tuple(item[0] for item in _sorted_column_choices(entries, "enabled")) == ("b", "a", "z")
+    assert tuple(item[0] for item in _sorted_column_choices(entries, "enabled", True)) == ("a", "z", "b")
 
 
 def test_destroying_rendered_children_keeps_panel_subscribed():
@@ -204,6 +220,23 @@ def test_ui_gallery_runs_and_exercises_every_widget_and_chart():
     assert any(any(isinstance(value, AxisSpec) for value in widget.values)
                for widget in widgets if widget.kind == "chart")
     service.close_run(session)
+
+
+def test_mutation_calculator_uses_one_three_panel_selector_row():
+    service = ScriptingService("examples/scripts", {"recent_ids": [], "table_columns": {}})
+    service.refresh()
+    session = service.prepare_run("org.pyfa.mutation-baseline")
+
+    class Context(_Context):
+        def execute(self, operation):
+            return session.facade.data.execute(operation)
+
+    tree = session.window.render(Context())
+    selector_rows = [widget for widget in _walk(tree) if widget.kind == "row" and
+                     tuple(child.kind for child in widget.children) ==
+                     ("multi_select", "multi_select", "multi_select")]
+    assert len(selector_rows) == 1
+    service.discard_run(session)
 
 
 def test_bundled_examples_have_alpha_metadata_and_run():

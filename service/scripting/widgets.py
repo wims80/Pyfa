@@ -6,7 +6,7 @@ from service.scripting.models import AxisSpec, ParameterValue, QueryResult, Widg
 PRIMITIVES = (str, int, float, bool, type(None))
 CONTAINER_KINDS = frozenset(("column", "row", "group"))
 LEAF_KINDS = frozenset(("text", "stat", "compare", "table", "data_table", "tree", "gauge", "chart",
-                        "progress", "select", "checkbox", "button", "separator"))
+                        "progress", "select", "search_select", "multi_select", "checkbox", "button", "separator"))
 CHART_KINDS = frozenset(("scatter", "bubble", "line", "step", "area", "bar", "hbar", "stacked_bar",
                          "histogram", "heatmap"))
 
@@ -58,6 +58,19 @@ def comparison(left, right):
 
 
 class WidgetFactories:
+    @staticmethod
+    def _options(key, label, options, control):
+        if not isinstance(key, str) or not key:
+            raise ValueError("{} key must be a non-empty string".format(control))
+        _primitive(label, "label")
+        options = tuple(tuple(option) for option in options)
+        if any(len(option) != 2 or not isinstance(option[0], PRIMITIVES) or
+               option[0] is None or not isinstance(option[1], str) for option in options):
+            raise TypeError("{} options must be (non-None primitive, label) pairs".format(control))
+        if len({option[0] for option in options}) != len(options):
+            raise ValueError("{} option values must be unique".format(control))
+        return options
+
     def column(self, *children):
         return Widget("column", children=_children(children))
 
@@ -98,7 +111,8 @@ class WidgetFactories:
                     raise TypeError("table cells must be primitives or ParameterValue")
         return Widget("table", (columns, rows))
 
-    def data_table(self, result, columns=None, selection_key=None, open_details=False):
+    def data_table(self, result, columns=None, selection_key=None, open_details=False,
+                   column_visibility_key=None):
         if not isinstance(result, QueryResult):
             raise TypeError("data_table result must come from context.execute()")
         columns = tuple(columns) if columns is not None else tuple(column.id for column in result.columns)
@@ -106,7 +120,11 @@ class WidgetFactories:
             raise TypeError("data_table columns must be field ids")
         if selection_key is not None and (not isinstance(selection_key, str) or not selection_key):
             raise TypeError("selection_key must be a non-empty string")
-        return Widget("data_table", (result, columns, selection_key, bool(open_details)))
+        if column_visibility_key is not None and (
+                not isinstance(column_visibility_key, str) or not column_visibility_key):
+            raise TypeError("column_visibility_key must be a non-empty string")
+        return Widget("data_table", (
+            result, columns, selection_key, bool(open_details), column_visibility_key))
 
     def tree(self, result, label="identity.name", parent=None, selection_key=None):
         if not isinstance(result, QueryResult):
@@ -163,15 +181,30 @@ class WidgetFactories:
                                  title, tooltip, selection_key, bool(open_details), bins))
 
     def select(self, key, label, options, default=None):
-        options = tuple(tuple(option) for option in options)
-        if not isinstance(key, str) or not key:
-            raise ValueError("select key must be a non-empty string")
-        _primitive(label, "label")
-        if any(len(option) != 2 or not isinstance(option[0], PRIMITIVES) or not isinstance(option[1], str) for option in options):
-            raise TypeError("select options must be (primitive, label) pairs")
+        options = self._options(key, label, options, "select")
         if default is not None and default not in tuple(option[0] for option in options):
             raise ValueError("select default must be one of the option values")
         return Widget("select", (key, label, options, default))
+
+    def search_select(self, key, label, options, default=None, placeholder="Search…"):
+        options = self._options(key, label, options, "search_select")
+        if default is not None and default not in tuple(option[0] for option in options):
+            raise ValueError("search_select default must be one of the option values")
+        _primitive(placeholder, "placeholder")
+        return Widget("search_select", (key, label, options, default, placeholder))
+
+    def multi_select(self, key, label, options, default=(), searchable=True):
+        options = self._options(key, label, options, "multi_select")
+        try:
+            default = tuple(default)
+        except TypeError:
+            raise TypeError("multi_select default must be an iterable of option values")
+        values = {option[0] for option in options}
+        if len(set(default)) != len(default) or any(value not in values for value in default):
+            raise ValueError("multi_select defaults must be unique option values")
+        if not isinstance(searchable, bool):
+            raise TypeError("multi_select searchable must be boolean")
+        return Widget("multi_select", (key, label, options, default, searchable))
 
     def checkbox(self, key, label, default=False):
         if not isinstance(key, str) or not key or not isinstance(default, bool):

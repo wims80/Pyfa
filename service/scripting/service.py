@@ -107,7 +107,7 @@ class ScriptingService:
         if settings is None:
             from service.settings import SettingsProvider
             settings = SettingsProvider.getInstance().getSettings(
-                "pyfaScriptingSettings", {"recent_ids": []})
+                "pyfaScriptingSettings", {"recent_ids": [], "table_columns": {}})
         self.settings = settings
         try:
             recent_ids = self.settings["recent_ids"]
@@ -115,6 +115,12 @@ class ScriptingService:
             recent_ids = None
         if not isinstance(recent_ids, list):
             self.settings["recent_ids"] = []
+        try:
+            table_columns = self.settings["table_columns"]
+        except (KeyError, TypeError):
+            table_columns = None
+        if not isinstance(table_columns, dict):
+            self.settings["table_columns"] = {}
         self.candidates = []
         self._sessions = {}
         self._prepared_sessions = {}
@@ -136,6 +142,39 @@ class ScriptingService:
     @property
     def recent_ids(self):
         return tuple(self.settings["recent_ids"] or ())
+
+    def hidden_table_columns(self, script_id, table_key, columns):
+        """Return valid persisted hidden columns without exposing settings to scripts."""
+        table_columns = self.settings["table_columns"]
+        script_settings = table_columns.get(script_id, {}) if isinstance(table_columns, dict) else {}
+        hidden = script_settings.get(table_key, ()) if isinstance(script_settings, dict) else ()
+        if not isinstance(hidden, (tuple, list)):
+            return ()
+        return tuple(column for column in columns if column in hidden)
+
+    def set_hidden_table_columns(self, script_id, table_key, hidden):
+        """Persist a presentation preference immediately and atomically in memory."""
+        if not all(isinstance(value, str) and value for value in (script_id, table_key)):
+            raise TypeError("script and table keys must be non-empty strings")
+        hidden = tuple(dict.fromkeys(hidden))
+        if not all(isinstance(column, str) and column for column in hidden):
+            raise TypeError("hidden columns must be non-empty strings")
+        table_columns = self.settings["table_columns"]
+        table_columns = dict(table_columns) if isinstance(table_columns, dict) else {}
+        script_settings = table_columns.get(script_id, {})
+        script_settings = dict(script_settings) if isinstance(script_settings, dict) else {}
+        if hidden:
+            script_settings[table_key] = list(hidden)
+        else:
+            script_settings.pop(table_key, None)
+        if script_settings:
+            table_columns[script_id] = script_settings
+        else:
+            table_columns.pop(script_id, None)
+        self.settings["table_columns"] = table_columns
+        save = getattr(self.settings, "save", None)
+        if callable(save):
+            save()
 
     def refresh(self):
         previous = {(candidate.id, candidate.path): candidate for candidate in self.candidates}
@@ -435,6 +474,7 @@ class ScriptingService:
     def _operation_depends_on_fits(self, operation_key, operation, fit_ids):
         from service.scripting.query import Query
         from service.scripting.experiments import Experiment
+        from service.scripting.mutations import MutationAnalysis
 
         if isinstance(operation, Experiment):
             previous = self._query_dependencies.get(operation_key)
@@ -447,6 +487,8 @@ class ScriptingService:
             return current is not None and current[0] in fit_ids
         if isinstance(operation, Query):
             return (operation.root_kind or operation.kind) == "fit"
+        if isinstance(operation, MutationAnalysis):
+            return False
         return True
 
     @staticmethod

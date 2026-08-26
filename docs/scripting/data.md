@@ -39,7 +39,9 @@ kinds are reached with `Reference.children()` or `Query.traverse()`.
 
 | Kind | Direct query | Main relationships |
 | --- | --- | --- |
-| `item` | yes | group, category, market group, meta group, variations, effects, required skills |
+| `item` | yes | group, category, market group, meta group, variations, effects, required skills, mutaplasmids |
+| `mutaplasmid` | yes | item, result item, applicable items, mutation attributes |
+| `mutation_attribute` | no | none |
 | `category` | yes | groups, items |
 | `group` | yes | category, items |
 | `market_group` | yes | parent, children, items |
@@ -77,6 +79,7 @@ active = pyfa.data.active_fit()       # Reference | None
 opened = pyfa.data.open_fits()        # tuple[Reference, ...]
 fit = pyfa.data.fit(fit_id)           # Reference | None
 item = pyfa.data.item(type_id)        # Reference | None
+mutaplasmid = pyfa.data.mutaplasmid(type_id)
 ```
 
 A `Reference` has immutable `kind`, `id`, and `name` properties:
@@ -228,6 +231,42 @@ summary = (
 Apply selective, non-price filters before requesting `price.market`. A price
 query matching more than 10,000 references is rejected instead of scheduling a
 catalog-wide price request.
+
+## Abyssal mutation analysis
+
+`data.mutation_analysis(...)` creates a fit-independent, catalog-only analysis:
+
+```python
+operation = pyfa.data.mutation_analysis(
+    id="comparison",
+    baseline=baseline_item,
+    candidates=candidate_items,
+    mutaplasmids=selected_mutaplasmids,
+    attributes=("capacitorNeed", "capacitorCapacityMultiplier"),
+    mode="joint",                 # or "independent"
+    min_trials=1_000_000,
+    max_trials=5_000_000,
+    relative_ci=0.005,
+    seed=0,
+)
+result = context.execute(operation)
+```
+
+Candidates should come from `baseline.children("variations")`. Applicable
+mutaplasmids are available through `candidate.children("mutaplasmids")`; each
+mutaplasmid exposes `attributes`, `item`, `result`, and `applicable_items`.
+Mutation attributes expose minimum/maximum multipliers and whether higher is
+better. Selected item attributes which a mutaplasmid does not change are held
+at the candidate's base value. This is important for fixed properties such as
+an MWD's `capacitorCapacityMultiplier` penalty.
+
+Independent mode emits one row per candidate, mutaplasmid, and attribute.
+Joint mode requires every selected attribute to meet the baseline on the same
+roll. Results contain success probability, its Wilson 95% interval, expected
+rolls and the inverse interval, successful mean values, trial counts, and
+precision warnings. Sampling is deterministic and continues adaptively from
+`min_trials` up to `max_trials`. Market cost policy is deliberately left to the
+script; multiply expected rolls by whichever consumed inputs your model uses.
 
 ## Results and rows
 

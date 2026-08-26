@@ -12,6 +12,8 @@
 - `data.experiment`
 - `data.experiment.product`
 - `data.fit_draft.local_inputs`
+- `data.mutaplasmids`
+- `data.mutation_analysis`
 - `ui.progress`
 
 ## UI factory signatures
@@ -26,13 +28,15 @@ script facade. Widget and axis factories are:
 - `stat(label, value, unit=None, tooltip=None, icon=None)`
 - `compare(label, left, right, unit=None)`
 - `table(columns, rows)`
-- `data_table(result, columns=None, selection_key=None, open_details=False)`
+- `data_table(result, columns=None, selection_key=None, open_details=False, column_visibility_key=None)`
 - `tree(result, label='identity.name', parent=None, selection_key=None)`
 - `gauge(label, value, minimum=0, maximum=100, unit=None)`
 - `progress(result, label=None)`
 - `axis(label=None, unit=None, scale='linear', minimum=None, maximum=None)`
 - `chart(kind, result, x, y=None, series=None, label=None, color=None, size=None, x_axis=None, y_axis=None, title=None, tooltip=None, selection_key=None, open_details=False, bins=20)`
 - `select(key, label, options, default=None)`
+- `search_select(key, label, options, default=None, placeholder='Search…')`
+- `multi_select(key, label, options, default=(), searchable=True)`
 - `checkbox(key, label, default=False)`
 - `button(label, handler)`
 - `separator()`
@@ -43,7 +47,9 @@ Chart kinds: `area`, `bar`, `bubble`, `hbar`, `heatmap`, `histogram`, `line`, `s
 
 | Kind | Direct query | Relationships |
 | --- | --- | --- |
-| `item` | yes | `group`, `category`, `market_group`, `meta_group`, `variations`, `effects`, `requirements` |
+| `item` | yes | `group`, `category`, `market_group`, `meta_group`, `variations`, `effects`, `requirements`, `mutaplasmids` |
+| `mutaplasmid` | yes | `item`, `result`, `applicable_items`, `attributes` |
+| `mutation_attribute` | no | — |
 | `category` | yes | `groups`, `items` |
 | `group` | yes | `category`, `items` |
 | `market_group` | yes | `parent`, `children`, `items` |
@@ -71,9 +77,9 @@ Chart kinds: `area`, `bar`, `bubble`, `hbar`, `heatmap`, `histogram`, `line`, `s
 
 Relationship names are passed to `Reference.children(name)`. For query traversal,
 the target kind is normally the singular relationship name; exceptions are:
-`variations` and `requirements` → `item`, `groups` → `group`, `items` → `item`,
+`variations`, `requirements`, `result`, and `applicable_items` → `item`, `groups` → `group`, `items` → `item`,
 `children` and `parent` → `market_group`, `abilities` → `fighter_ability`,
-`skills` → `skill`, and `fits` → `fit`.
+`skills` → `skill`, `mutaplasmids` → `mutaplasmid`, `attributes` → `mutation_attribute`, and `fits` → `fit`.
 
 ## Stable fields
 
@@ -96,10 +102,16 @@ contains `all`, a top-level kind, or `entity` for item-backed fitted entities.
 | `item.meta_group` | Meta group | `item`, `entity` | `string` | — | no |
 | `item.meta_group_id` | Meta group ID | `item`, `entity` | `integer` | — | no |
 | `item.published` | Published | `item` | `boolean` | — | no |
+| `item.is_module` | Is module | `item` | `boolean` | — | no |
+| `item.mutaplasmid_count` | Applicable mutaplasmid count | `item` | `integer` | — | no |
 | `item.meta_level` | Meta level | `item` | `number` | — | no |
 | `item.variation_parent_id` | Variation parent type ID | `item` | `integer` | — | no |
 | `item.race_id` | Race ID | `item` | `integer` | — | no |
 | `item.faction_id` | Faction ID | `item` | `integer` | — | no |
+| `mutaplasmid.result_type_id` | Result type ID | `mutaplasmid` | `integer` | — | no |
+| `mutation.minimum_multiplier` | Minimum multiplier | `mutation_attribute` | `number` | — | no |
+| `mutation.maximum_multiplier` | Maximum multiplier | `mutation_attribute` | `number` | — | no |
+| `mutation.high_is_good` | Higher is good | `mutation_attribute` | `boolean` | — | no |
 | `taxonomy.published` | Published | `category`, `group` | `boolean` | — | no |
 | `taxonomy.parent_id` | Parent ID | `market_group` | `integer` | — | no |
 | `fit.ship_type_id` | Ship type ID | `fit` | `integer` | — | no |
