@@ -215,6 +215,8 @@ class MainFrame(wx.Frame):
 
         self.widgetInspectMenuID = wx.NewId()
         self.SetMenuBar(MainMenuBar(self))
+        from gui.scriptingHub import ScriptWindowManager
+        ScriptWindowManager.getInstance().initialize(self)
         self.registerMenu()
 
         # Internal vars to keep track of other windows
@@ -391,6 +393,8 @@ class MainFrame(wx.Frame):
             ms.DeletePage(0)
 
     def OnClose(self, event):
+        from gui.scriptingHub import ScriptWindowManager
+        ScriptWindowManager.getInstance().close_all()
         self.UpdateMainFrameAttribs()
 
         # save open fits
@@ -494,6 +498,44 @@ class MainFrame(wx.Frame):
         with PreferenceDialog(self) as dlg:
             dlg.ShowModal()
 
+    def OnShowScriptHub(self, _event):
+        from gui.scriptingHub import ScriptWindowManager
+        ScriptWindowManager.getInstance().open_hub()
+
+    def OnRefreshScripts(self, _event):
+        from gui.scriptingHub import ScriptWindowManager
+        ScriptWindowManager.getInstance().refresh_scripts()
+
+    def OnOpenScriptsFolder(self, _event):
+        from gui.scriptingHub import open_scripts_folder
+        open_scripts_folder(self)
+
+    def OnCloseScriptWindows(self, _event):
+        from gui.scriptingHub import ScriptWindowManager
+        ScriptWindowManager.getInstance().close_all()
+
+    def OnOpenScriptingDocumentation(self, _event):
+        from gui.scriptingHub import open_scripting_documentation
+        open_scripting_documentation(self)
+
+    @staticmethod
+    def OnScriptingFitChanged(event):
+        from service.scripting.service import ScriptingService
+        service = ScriptingService.getInstance()
+        service.invalidate_queries(fit_ids=getattr(event, "fitIDs", ()))
+        service.notify_changed()
+        event.Skip()
+
+    @staticmethod
+    def OnScriptingDataChanged(event):
+        from service.scripting.service import ScriptingService
+        service = ScriptingService.getInstance()
+        fit_ids = getattr(event, "fitIDs", None)
+        if fit_ids is not None:
+            service.invalidate_queries(fit_ids=fit_ids)
+        service.notify_changed()
+        event.Skip()
+
     @staticmethod
     def goWiki(event):
         webbrowser.open('https://github.com/pyfa-org/Pyfa/wiki')
@@ -536,6 +578,15 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.exportHtml, id=menuBar.exportHtmlId)
         # Preference dialog
         self.Bind(wx.EVT_MENU, self.OnShowPreferenceDialog, id=wx.ID_PREFERENCES)
+        # Scripts
+        self.Bind(wx.EVT_MENU, self.OnShowScriptHub, id=menuBar.scriptHubId)
+        self.Bind(wx.EVT_MENU, self.OnRefreshScripts, id=menuBar.refreshScriptsId)
+        self.Bind(wx.EVT_MENU, self.OnOpenScriptsFolder, id=menuBar.openScriptsFolderId)
+        self.Bind(wx.EVT_MENU, self.OnCloseScriptWindows, id=menuBar.closeScriptWindowsId)
+        self.Bind(wx.EVT_MENU, self.OnOpenScriptingDocumentation, id=menuBar.scriptingDocumentationId)
+        self.Bind(GE.FIT_CHANGED, self.OnScriptingFitChanged)
+        self.Bind(GE.FIT_REMOVED, self.OnScriptingDataChanged)
+        self.Bind(GE.CHAR_CHANGED, self.OnScriptingDataChanged)
         # User guide
         self.Bind(wx.EVT_MENU, self.goWiki, id=menuBar.wikiId)
 

@@ -1,0 +1,7 @@
+{
+  "id": "org.pyfa.ui-gallery",
+  "name": "Scripting UI Gallery",
+  "version": "1.0.0",
+  "description": "Demonstrates every public scripting UI element and chart kind.",
+  "author": "Pyfa example"
+}

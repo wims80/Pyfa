@@ -1,0 +1,7 @@
+{
+  "id": "org.pyfa.compare-fits",
+  "name": "Compare Open Fits",
+  "version": "1.0.0",
+  "description": "Compares selected open fit statistics and price efficiency.",
+  "author": "Pyfa contributors"
+}

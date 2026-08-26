@@ -1,0 +1,7 @@
+{
+  "id": "org.pyfa.api-tour",
+  "name": "Scripting Data API Tour",
+  "version": "1.0.0",
+  "description": "Practical catalog, relationship, dynamic-field, and active-fit examples.",
+  "author": "Pyfa example"
+}

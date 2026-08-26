@@ -1,0 +1,7 @@
+{
+  "id": "org.pyfa.500mn-mwd",
+  "name": "Machariel 500MN Capacitor Comparison",
+  "version": "3.0.1",
+  "description": "Simulates Machariel AC Muta with every published 500MN Microwarpdrive.",
+  "author": "Pyfa example"
+}

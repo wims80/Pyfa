@@ -48,6 +48,11 @@ AppDir:
     # Just to bundle certificates with AppImage
     - AppDir/usr/bin/python3.11 -s -m pip install certifi
     - AppDir/usr/bin/python3.11 -s -m pip --timeout 300 install -f https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-22.04 -r requirements.txt
+    - mkdir -p AppDir/opt/pyfa/docs AppDir/opt/pyfa/examples
+    - cp docs/scripting.md AppDir/opt/pyfa/docs/scripting.md
+    - cp -r docs/scripting AppDir/opt/pyfa/docs/scripting
+    - cp docs/scripting-api.pyi AppDir/opt/pyfa/docs/scripting-api.pyi
+    - cp -r examples/scripts AppDir/opt/pyfa/examples/scripts
 
   files:
     exclude:

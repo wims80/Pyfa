@@ -21,6 +21,10 @@ added_files = [
      ('README.md', '.'),
      ('LICENSE', '.'),
      ('version.yml', '.'),
+     ('docs/scripting.md', 'docs'),
+     ('docs/scripting', 'docs/scripting'),
+     ('docs/scripting-api.pyi', 'docs'),
+     ('examples/scripts', 'examples/scripts'),
 ]
 
 icon = None

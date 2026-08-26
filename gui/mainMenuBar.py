@@ -57,6 +57,11 @@ class MainMenuBar(wx.MenuBar):
         self.toggleIgnoreRestrictionID = wx.NewId()
         self.devToolsId = wx.NewId()
         self.optimizeFitPrice = wx.NewId()
+        self.scriptHubId = wx.NewId()
+        self.refreshScriptsId = wx.NewId()
+        self.openScriptsFolderId = wx.NewId()
+        self.closeScriptWindowsId = wx.NewId()
+        self.scriptingDocumentationId = wx.NewId()
 
         self.mainFrame = mainFrame
         wx.MenuBar.__init__(self)
@@ -154,6 +159,20 @@ class MainMenuBar(wx.MenuBar):
         targetProfileEditItem.SetBitmap(BitmapLoader.getBitmap("explosive_small", "gui"))
         editorsMenu.Append(targetProfileEditItem)
 
+        # Scripts menu
+        scriptsMenu = wx.Menu()
+        self.Append(scriptsMenu, _t("&Scripts"))
+        scriptsMenu.Append(self.scriptHubId, _t("Script &Hub…"))
+        self.recentScriptsMenu = wx.Menu()
+        scriptsMenu.AppendSubMenu(self.recentScriptsMenu, _t("&Recent Scripts"))
+        scriptsMenu.AppendSeparator()
+        scriptsMenu.Append(self.refreshScriptsId, _t("&Refresh Script List"))
+        scriptsMenu.Append(self.openScriptsFolderId, _t("&Open Scripts Folder"))
+        scriptsMenu.Append(self.closeScriptWindowsId, _t("&Close All Script Windows"))
+        scriptsMenu.AppendSeparator()
+        scriptsMenu.Append(self.scriptingDocumentationId, _t("Scripting &Documentation…"))
+        self.rebuildRecentScripts()
+
         # Help menu
         helpMenu = wx.Menu()
         self.Append(helpMenu, _t("&Help"))
@@ -168,6 +187,33 @@ class MainMenuBar(wx.MenuBar):
 
         self.mainFrame.Bind(GE.FIT_CHANGED, self.fitChanged)
         self.mainFrame.Bind(GE.FIT_RENAMED, self.fitRenamed)
+
+    def rebuildRecentScripts(self):
+        for item in tuple(self.recentScriptsMenu.GetMenuItems()):
+            self.recentScriptsMenu.Delete(item.GetId())
+        from service.scripting.service import ScriptingService
+        service = ScriptingService.getInstance()
+        candidates = {candidate.id: candidate for candidate in service.candidates
+                      if candidate.status in ("available", "running", "run failed")}
+        added = False
+        for extension_id in service.recent_ids:
+            candidate = candidates.get(extension_id)
+            if candidate is None:
+                continue
+            item = self.recentScriptsMenu.Append(wx.ID_ANY, candidate.metadata.name)
+            self.recentScriptsMenu.Bind(
+                wx.EVT_MENU,
+                lambda _event, script_id=extension_id: self._runRecentScript(script_id),
+                id=item.GetId())
+            added = True
+        if not added:
+            item = self.recentScriptsMenu.Append(wx.ID_ANY, _t("No Recent Scripts"))
+            item.Enable(False)
+
+    @staticmethod
+    def _runRecentScript(extension_id):
+        from gui.scriptingHub import ScriptWindowManager
+        ScriptWindowManager.getInstance().run_script(extension_id)
 
     def fitChanged(self, event):
         event.Skip()

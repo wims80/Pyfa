@@ -137,6 +137,12 @@ if __name__ == "__main__":
             os.mkdir(config.savePath)
 
         eos.db.saveddata_meta.create_all()
+
+        # Discover script metadata without importing user code. Scripts run only
+        # when explicitly launched from the Scripts menu or Script Hub.
+        from service.scripting import initialize as initialize_scripting
+        initialize_scripting()
+
         from gui.app import PyfaApp
 
         # set title if it wasn't supplied by argument
@@ -169,6 +175,9 @@ if __name__ == "__main__":
             cProfile.run('pyfa.MainLoop()', profile_path)
         else:
             pyfa.MainLoop()
+
+        from service.scripting import shutdown as shutdown_scripting
+        shutdown_scripting()
 
         # When main loop is over, threads have 5 seconds to comply...
         import threading
